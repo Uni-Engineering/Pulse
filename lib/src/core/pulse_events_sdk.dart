@@ -16,43 +16,18 @@ import 'package:pulse_plus_events_sdk/src/config/pulse_events_sdk_config.dart';
 
 import '../interfaces/events_service.dart';
 import '../interfaces/event_context.dart';
-import '../interfaces/warning_callback.dart';
 import '../exceptions/pulse_events_exceptions.dart';
 import '../services/frequency_sync_event_service/frequency_sync_event_service.dart';
 import '../services/utils/event_validator.dart';
 import '../services/log/log.dart';
-import 'package:get_it/get_it.dart';
-
-final getIt = GetIt.I;
 
 class PulseEventsSdk {
   static const String tag = 'PulseEventsSdk';
 
-  /// Callback for reporting critical errors to external monitoring systems (e.g., Sentry)
-  static Function(String message, dynamic error, StackTrace? stackTrace)? onCriticalError;
-
-  /// Callback for non-fatal SDK reliability warnings.
-  static PulseEventsWarningCallback? get onWarning => Log.onWarning;
-  static set onWarning(PulseEventsWarningCallback? callback) => Log.onWarning = callback;
-
-  /// Reports critical errors to both internal logging and external monitoring
-  static void reportCriticalError(String message, dynamic error, [StackTrace? stackTrace]) {
-    Log.e(message, error, stackTrace);
-    onCriticalError?.call(message, error, stackTrace ?? StackTrace.current);
-  }
-
-  /// Reports non-fatal SDK reliability warnings.
-  static void reportWarning(
-    String code,
-    String message, [
-    Map<String, dynamic>? details,
-  ]) {
-    Log.warning(code, message, details);
-  }
-
   final EventContext _eventContext;
   final String _appId;
   final IEventsService _eventService;
+  Log _log;
 
   bool _isInitialized = false;
   bool _isDisposed = false;
@@ -62,7 +37,8 @@ class PulseEventsSdk {
     required EventContext eventContext,
   })  : _appId = appId,
         _eventContext = eventContext,
-        _eventService = FrequencySyncEventService() {
+        _eventService = FrequencySyncEventService(),
+        _log = Log(sourceName: 'PulseSDK', debugLogging: false) {
     _validateConstructorParameters();
   }
 
@@ -89,39 +65,36 @@ class PulseEventsSdk {
     }
 
     if (_isInitialized) {
-      Log.i('$tag: SDK already initialized, skipping initialization');
+      _log.i('$tag: SDK already initialized, skipping initialization');
       return true;
     }
 
-    try {
-      Log.i('$tag: Initializing Pulse Events SDK...');
+    _log = Log(
+      sourceName: config.logSourceName,
+      debugLogging: config.debugLogging || debugMode,
+      onWarning: config.onWarning,
+      onCriticalError: config.onCriticalError,
+    );
 
-      // Validate initialization parameters
+    try {
+      _log.i('$tag: Initializing Pulse Events SDK...');
+
       _validateInitParameters(baseUrl, configUrlEndpoint, config);
 
-      // Prepare logging
-      Log.debugMode = debugMode;
-
-      // Register latest configuration.
-      if (getIt.isRegistered<PulseEventsSdkConfig>()) {
-        await getIt.unregister<PulseEventsSdkConfig>();
-      }
-      getIt.registerSingleton<PulseEventsSdkConfig>(config);
-
-      // Initialize event service
       final success = await _eventService.init(
         eventContext: _eventContext,
         appId: _appId,
         baseUrl: baseUrl,
         configUrl: configUrlEndpoint,
+        config: config,
         debugMode: debugMode,
       );
 
       if (success) {
         _isInitialized = true;
-        Log.i('$tag: SDK initialized successfully');
+        _log.i('$tag: SDK initialized successfully');
       } else {
-        reportWarning(
+        _log.warning(
           'pulse_no_publish_endpoint',
           '$tag: SDK initialization returned false',
           {
@@ -133,7 +106,7 @@ class PulseEventsSdk {
 
       return success;
     } catch (e) {
-      Log.e('$tag: SDK initialization failed with error: $e');
+      _log.e('$tag: SDK initialization failed with error: $e');
       throw InvalidConfiguration('Failed to initialize SDK: $e');
     }
   }
@@ -144,9 +117,9 @@ class PulseEventsSdk {
 
     try {
       _eventService.setUserId(userId: userId);
-      Log.i('$tag: User ID set successfully');
+      _log.i('$tag: User ID set successfully');
     } catch (e) {
-      Log.e('$tag: Failed to set user ID: $e');
+      _log.e('$tag: Failed to set user ID: $e');
       throw InvalidConfiguration('Failed to set user ID: $e');
     }
   }
@@ -157,9 +130,9 @@ class PulseEventsSdk {
     try {
       // The EventContext constructor will validate the new context
       _eventService.refreshEventContext(eventContext);
-      Log.i('$tag: Event context refreshed successfully');
+      _log.i('$tag: Event context refreshed successfully');
     } catch (e) {
-      Log.e('$tag: Failed to refresh event context: $e');
+      _log.e('$tag: Failed to refresh event context: $e');
       rethrow;
     }
   }
@@ -183,9 +156,9 @@ class PulseEventsSdk {
         priority: priority,
       );
 
-      Log.i('$tag: Event "$eventName" tracked successfully with priority $priority');
+      _log.i('$tag: Event "$eventName" tracked successfully with priority $priority');
     } catch (e) {
-      Log.e('$tag: Failed to track event "$eventName": $e');
+      _log.e('$tag: Failed to track event "$eventName": $e');
 
       // For validation errors, rethrow to inform the caller
       if (e is InvalidEventPayload || e is ValidationException) {
@@ -210,7 +183,7 @@ class PulseEventsSdk {
       EventValidator.validateEventName(eventName);
 
       if (payload.isEmpty) {
-        Log.i('$tag: Event "$eventName" payload was empty after sanitization, skipping');
+        _log.i('$tag: Event "$eventName" payload was empty after sanitization, skipping');
         return;
       }
 
@@ -221,9 +194,9 @@ class PulseEventsSdk {
         priority: priority,
       );
 
-      Log.i('$tag: Event "$eventName" tracked safely with priority $priority');
+      _log.i('$tag: Event "$eventName" tracked safely with priority $priority');
     } catch (e) {
-      Log.e('$tag: Failed to track event safely "$eventName": $e');
+      _log.e('$tag: Failed to track event safely "$eventName": $e');
 
       // For validation errors on event name or priority, still rethrow
       if (e is InvalidEventPayload && (e.message.contains('Event name') || e.message.contains('priority'))) {
@@ -231,7 +204,7 @@ class PulseEventsSdk {
       }
 
       // For payload issues, log but don't throw (safe mode)
-      Log.i('$tag: Event "$eventName" was not tracked due to payload issues');
+      _log.i('$tag: Event "$eventName" was not tracked due to payload issues');
     }
   }
 
@@ -240,9 +213,9 @@ class PulseEventsSdk {
 
     try {
       _eventService.logout();
-      Log.i('$tag: User logged out successfully');
+      _log.i('$tag: User logged out successfully');
     } catch (e) {
-      Log.e('$tag: Failed to logout: $e');
+      _log.e('$tag: Failed to logout: $e');
       // Don't throw on logout errors, just log them
     }
   }
@@ -260,28 +233,19 @@ class PulseEventsSdk {
   /// Disposes the SDK and cleans up resources
   Future<void> dispose() async {
     if (_isDisposed) {
-      Log.i('$tag: SDK already disposed');
+      _log.i('$tag: SDK already disposed');
       return;
     }
 
-    Log.i('$tag: Disposing SDK...');
+    _log.i('$tag: Disposing SDK...');
 
     try {
-      // Clean up GetIt registrations if we're the last instance
-      if (getIt.isRegistered<PulseEventsSdkConfig>()) {
-        try {
-          getIt.unregister<PulseEventsSdkConfig>();
-        } catch (e) {
-          Log.e('$tag: Failed to unregister config: $e');
-        }
-      }
-
       _isDisposed = true;
       _isInitialized = false;
 
-      Log.i('$tag: SDK disposed successfully');
+      _log.i('$tag: SDK disposed successfully');
     } catch (e) {
-      Log.e('$tag: Error during SDK disposal: $e');
+      _log.e('$tag: Error during SDK disposal: $e');
       throw ResourceException('Failed to dispose SDK properly', originalError: e);
     }
   }

@@ -19,10 +19,10 @@ import 'package:flutter/widgets.dart';
 import 'package:pulse_plus_events_sdk/pulse_plus_events_sdk.dart';
 import 'package:pulse_plus_events_sdk/src/constants/constants.dart';
 
+import '../../core/sdk_scope.dart';
 import '../../db_models/sdk_config_data_model.dart';
 import '../../interfaces/events_service.dart';
 import '../db/hive_database_service.dart';
-import '../interfaces/database_service.dart';
 import '../log/log.dart';
 import '../network/dio_network_service.dart';
 import '../synchronization/lock.dart';
@@ -41,6 +41,7 @@ class FrequencySyncEventService implements IEventsService {
   static const tag = 'FrequencySyncEventService';
 
   late EventManager _eventManager;
+  late SdkScope _scope;
 
   Status _configurationStatus = Status.notConfigured;
   bool get _isSdkNotReady => _configurationStatus != Status.configured;
@@ -51,14 +52,35 @@ class FrequencySyncEventService implements IEventsService {
     required String configUrl,
     required String appId,
     required EventContext eventContext,
+    required PulseEventsSdkConfig config,
     bool debugMode = false,
   }) async {
+    final log = Log(
+      sourceName: config.logSourceName,
+      debugLogging: config.debugLogging || debugMode,
+      onWarning: config.onWarning,
+      onCriticalError: config.onCriticalError,
+    );
     try {
-      Log.i(
+      log.i(
         '$tag: init({...}) invoked with {baseUrl: $baseUrl, configUrl: $configUrl, appId: $appId, debugMode: $debugMode}',
       );
 
+      _scope = SdkScope(
+        config: config,
+        log: log,
+        database: HiveDatabaseService(databaseId: appId, baseDirectory: config.databaseDirectory, log: log),
+        network: DioNetworkService(
+          appType: appId,
+          baseUrl: baseUrl,
+          eventContext: eventContext,
+          config: config,
+          log: log,
+        ),
+      );
+
       _eventManager = EventManager(
+        _scope,
         baseUrl: baseUrl,
         appId: appId,
         eventContext: eventContext,
@@ -67,10 +89,10 @@ class FrequencySyncEventService implements IEventsService {
 
       await _eventManager.init(configUrl: configUrl);
 
-      Log.i('$tag: init({...}) configured - sdk now ready to accept events!');
+      log.i('$tag: init({...}) configured - sdk now ready to accept events!');
       _configurationStatus = Status.configured;
     } on PulseEventsExceptions catch (e) {
-      PulseEventsSdk.reportCriticalError('$tag: init({...}) failed with exception: $e', e, StackTrace.current);
+      log.criticalError('$tag: init({...}) failed with exception: $e', e, StackTrace.current);
       _configurationStatus = Status.failed;
       return false;
     }
@@ -105,7 +127,7 @@ class FrequencySyncEventService implements IEventsService {
     _eventManager.trackEvent(
       eventName: eventName,
       payload: payload,
-      priority: priority ?? getIt<PulseEventsSdkConfig>().defaultEventPriority,
+      priority: priority ?? _scope.config.defaultEventPriority,
     );
   }
 

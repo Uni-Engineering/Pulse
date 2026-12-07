@@ -32,10 +32,12 @@ class HiveDatabaseService implements IDatabaseService {
 
   final HiveImpl hive;
   final String databaseId;
+  final Log log;
 
   HiveDatabaseService({
     required this.baseDirectory,
     required this.databaseId,
+    required this.log,
   }) : hive = HiveImpl();
 
   @override
@@ -67,16 +69,16 @@ class HiveDatabaseService implements IDatabaseService {
         await testFile.writeAsString('test');
         await testFile.delete();
       } catch (e) {
-        Log.e('$tag: Database directory is not writable: $dbPath ($e)');
+        log.e('$tag: Database directory is not writable: $dbPath ($e)');
         throw DatabaseException('Database directory is not writable: $dbPath ($e)', originalError: e);
       }
 
       hive.init(dbPath);
-      Log.i('$tag: Database initialized successfully at $dbPath');
+      log.i('$tag: Database initialized successfully at $dbPath');
     } on DatabaseException {
       rethrow;
     } catch (e) {
-      Log.e('$tag: Failed to initialize database: $e');
+      log.e('$tag: Failed to initialize database: $e');
       throw DatabaseException('Failed to initialize database', originalError: e);
     }
   }
@@ -85,15 +87,15 @@ class HiveDatabaseService implements IDatabaseService {
   Future<void> initEntity<T extends DatabaseModel>({required String entityId}) async {
     try {
       if (hive.isBoxOpen(entityId)) {
-        Log.i('$tag: Hive box $entityId is already open, ignoring the initEntity(...) call');
+        log.i('$tag: Hive box $entityId is already open, ignoring the initEntity(...) call');
         return;
       }
 
       await hive.openBox<T>(entityId);
-      Log.i('$tag: Successfully opened box for entity: $entityId');
+      log.i('$tag: Successfully opened box for entity: $entityId');
     } catch (e) {
-      Log.e('$tag: Failed to initialize entity $entityId: $e');
-      Log.warning(
+      log.e('$tag: Failed to initialize entity $entityId: $e');
+      log.warning(
         'pulse_db_write_failed',
         '$tag: failed to open Hive entity',
         {
@@ -115,15 +117,15 @@ class HiveDatabaseService implements IDatabaseService {
 
       // Validate entity exists before attempting deletion
       if (!hive.isBoxOpen(entityId)) {
-        Log.i('$tag: Attempted to delete non-existent entity: $entityId');
+        log.i('$tag: Attempted to delete non-existent entity: $entityId');
         return;
       }
 
       // For now, we don't actually delete entities as per the original design
       // return hive.deleteBoxFromDisk(entityId);
-      Log.i('$tag: Entity deletion skipped for: $entityId (by design)');
+      log.i('$tag: Entity deletion skipped for: $entityId (by design)');
     } catch (e) {
-      Log.e('$tag: Error during entity deletion for $entityId: $e');
+      log.e('$tag: Error during entity deletion for $entityId: $e');
       throw DatabaseException('Failed to delete entity: $entityId', originalError: e);
     }
   }
@@ -133,15 +135,15 @@ class HiveDatabaseService implements IDatabaseService {
     try {
       _validateEntityExists<T>(entityId);
       await hive.box<T>(entityId).flush();
-      Log.i('$tag: Successfully flushed entity: $entityId');
+      log.i('$tag: Successfully flushed entity: $entityId');
     } catch (e) {
       try {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         if (!hive.isBoxOpen(entityId)) await hive.openBox<T>(entityId);
         await hive.box<T>(entityId).flush();
       } catch (retryError) {
-        Log.e('$tag: Failed to flush entity $entityId: $retryError');
-        Log.warning(
+        log.e('$tag: Failed to flush entity $entityId: $retryError');
+        log.warning(
           'pulse_db_write_failed',
           '$tag: failed to flush Hive entity',
           {
@@ -165,7 +167,7 @@ class HiveDatabaseService implements IDatabaseService {
 
       return hive.box<T>(entityId).get(key);
     } catch (e) {
-      Log.e('$tag: Failed to get data for key $key in entity $entityId: $e');
+      log.e('$tag: Failed to get data for key $key in entity $entityId: $e');
       throw DatabaseException('Failed to get data for key: $key', originalError: e);
     }
   }
@@ -176,7 +178,7 @@ class HiveDatabaseService implements IDatabaseService {
       _validateEntityExists<T>(entityId);
       return hive.box<T>(entityId).values;
     } catch (e) {
-      Log.e('$tag: Failed to get all data from entity $entityId: $e');
+      log.e('$tag: Failed to get all data from entity $entityId: $e');
       throw DatabaseException('Failed to get all data from entity: $entityId', originalError: e);
     }
   }
@@ -197,8 +199,8 @@ class HiveDatabaseService implements IDatabaseService {
         if (!hive.isBoxOpen(entityId)) await hive.openBox<T>(entityId);
         await hive.box<T>(entityId).put(key, data);
       } catch (retryError) {
-        Log.e('$tag: Failed to put data for key $key in entity $entityId: $retryError');
-        Log.warning(
+        log.e('$tag: Failed to put data for key $key in entity $entityId: $retryError');
+        log.warning(
           'pulse_db_write_failed',
           '$tag: failed to store data in Hive entity',
           {
@@ -229,8 +231,8 @@ class HiveDatabaseService implements IDatabaseService {
         if (!hive.isBoxOpen(entityId)) await hive.openBox<T>(entityId);
         await hive.box<T>(entityId).putAll(entries);
       } catch (retryError) {
-        Log.e('$tag: Failed to put all data in entity $entityId: $retryError');
-        Log.warning(
+        log.e('$tag: Failed to put all data in entity $entityId: $retryError');
+        log.warning(
           'pulse_db_write_failed',
           '$tag: failed to store batch data in Hive entity',
           {
@@ -257,7 +259,7 @@ class HiveDatabaseService implements IDatabaseService {
 
       await hive.box<T>(entityId).deleteAll(keysList);
     } catch (e) {
-      Log.e('$tag: Failed to delete items from entity $entityId: $e');
+      log.e('$tag: Failed to delete items from entity $entityId: $e');
       throw DatabaseException('Failed to delete items from entity: $entityId', originalError: e);
     }
   }

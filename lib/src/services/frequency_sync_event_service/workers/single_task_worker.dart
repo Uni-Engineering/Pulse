@@ -15,11 +15,11 @@
 import 'dart:async';
 
 import '../../../constants/constants.dart';
+import '../../../core/sdk_scope.dart';
 import '../../../db_models/event_data_model.dart';
 import '../../../db_models/sdk_config_data_model.dart';
 import '../../interfaces/database_service.dart';
 import '../../interfaces/network_service.dart';
-import '../../log/log.dart';
 import '../../utils/utils.dart';
 import '../models/event_sync_result.dart';
 import 'worker_service.dart';
@@ -27,19 +27,20 @@ import 'worker_service.dart';
 class DLQWorker {
   static const tag = 'DLQWorker';
 
-  final IDatabaseService databaseService;
-  final INetworkService networkService;
+  final SdkScope _scope;
   final void Function(int?)? onIrreversibleError;
 
   /// This worker acts on lost, forgotton or remaining events
   /// which has been lying in the user's local storage - ready to be synced
   /// This worker is invoked once when the event service initializes,
   /// Or, from the background worker manager
-  DLQWorker({
-    required this.databaseService,
-    required this.networkService,
+  DLQWorker(
+    this._scope, {
     this.onIrreversibleError,
   });
+
+  IDatabaseService get databaseService => _scope.database;
+  INetworkService get networkService => _scope.network;
 
   /// Make sure the event priorities included in the [eventPriorities] list DO NOT have an active worker
   /// otherwise it may cause conflict & multiple unncessary calls could happen to the server
@@ -50,7 +51,7 @@ class DLQWorker {
     required String eventPublishEndpoint,
     required Set<int> eventPriorities,
   }) async {
-    Log.i('$tag: processEventsFor(...) invoked with eventPriorities: $eventPriorities');
+    _scope.log.i('$tag: processEventsFor(...) invoked with eventPriorities: $eventPriorities');
 
     final futures = <Future<SingularEventSyncResult>>[];
 
@@ -84,7 +85,7 @@ class DLQWorker {
     required int priority,
     required String eventPublishEndpoint,
   }) async {
-    Log.i('$tag: invoked _syncEventsForPriority(...) for priorty: $priority');
+    _scope.log.i('$tag: invoked _syncEventsForPriority(...) for priorty: $priority');
 
     final entityId = Utils.getEntityIdFor(priority: priority);
 
@@ -98,17 +99,18 @@ class DLQWorker {
         databaseService.getAll<EventDataModel>(entityId: entityId).where((e) => e.status != EventStatus.synced);
 
     if (notSycnedEvents.isEmpty) {
-      Log.i('$tag: All events in $entityId for priority: $priority are already synced');
+      _scope.log.i('$tag: All events in $entityId for priority: $priority are already synced');
       return SingularEventSyncResult(
         priority: priority,
         isSyncSuccessful: true,
       );
     }
 
-    Log.i('$tag: Found ${notSycnedEvents.length} notSynced events for priority $priority');
+    _scope.log.i('$tag: Found ${notSycnedEvents.length} notSynced events for priority $priority');
 
     // try syncing events
     final syncResult = await WorkerService(
+      _scope,
       tag,
       onIrreversibleError: onIrreversibleError,
     ).syncToServer(
@@ -117,7 +119,7 @@ class DLQWorker {
       retry: true, // allow retry
     );
 
-    Log.i('$tag: _syncEventsForPriority(priority: $priority), syncStatus: $syncResult');
+    _scope.log.i('$tag: _syncEventsForPriority(priority: $priority), syncStatus: $syncResult');
 
     // remove the successfully synced events, and keep the failed ones - to be retried at a later point
     if (syncResult.hasAtleastOneSucceeded) {
@@ -131,7 +133,7 @@ class DLQWorker {
 
     // if all events are synced successfully
     if (syncResult.hasAllSucceeded) {
-      Log.i('$tag: Events in $entityId are successfully synced');
+      _scope.log.i('$tag: Events in $entityId are successfully synced');
       return SingularEventSyncResult(
         priority: priority,
         isSyncSuccessful: true,
