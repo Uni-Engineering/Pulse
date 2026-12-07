@@ -17,11 +17,10 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:pulse_plus_events_sdk/pulse_plus_events_sdk.dart';
-import 'package:pulse_plus_events_sdk/src/services/network/dio_network_service.dart';
 import 'package:pulse_plus_events_sdk/src/services/utils/extensions.dart';
 
+import '../../../core/sdk_scope.dart';
 import '../../../db_models/event_data_model.dart';
-import '../../log/log.dart';
 import '../../utils/utils.dart';
 import '../models/event_sync_result.dart';
 
@@ -31,7 +30,10 @@ class WorkerService {
   bool _hasHalted = false;
   CancelToken _cancelToken = CancelToken();
 
+  final SdkScope _scope;
+
   WorkerService(
+    this._scope,
     String tag, {
     this.onIrreversibleError,
   }) : tag = '$tag: [WorkerService]';
@@ -55,12 +57,12 @@ class WorkerService {
   }) async {
     final syncToServerId = Utils.shortUid;
 
-    Log.i('$tag: syncToServer($syncToServerId) invoked with ${eventsToSync.length} events, and with retry: $retry');
+    _scope.log.i('$tag: syncToServer($syncToServerId) invoked with ${eventsToSync.length} events, and with retry: $retry');
 
     /// Split [eventsToSync] into chunks of [maxBatchSize] elements
-    final eventsBatches = eventsToSync.foldBy(getIt<PulseEventsSdkConfig>().largestBatchSize);
+    final eventsBatches = eventsToSync.foldBy(_scope.config.largestBatchSize);
 
-    Log.i('$tag: syncToServer($syncToServerId) created ${eventsBatches.length} batches, starting parallel sync');
+    _scope.log.i('$tag: syncToServer($syncToServerId) created ${eventsBatches.length} batches, starting parallel sync');
 
     // start syncing all batches simultaneously
     final futures = <Future<EventSyncResult>>[];
@@ -105,7 +107,7 @@ class WorkerService {
 
     final eventSyncResult = EventSyncResult.merge(results);
 
-    Log.i('$tag: syncToServer($syncToServerId) resulted in eventSyncResult: $eventSyncResult');
+    _scope.log.i('$tag: syncToServer($syncToServerId) resulted in eventSyncResult: $eventSyncResult');
 
     return eventSyncResult;
   }
@@ -123,18 +125,18 @@ class WorkerService {
     int retryCount = 1,
   }) async {
     if (_hasHalted) return EventSyncResult.halted(batch.toList());
-    final config = getIt<PulseEventsSdkConfig>();
+    final config = _scope.config;
 
     // validate batch size
     if (batch.length > config.largestBatchSize) throw TooManyEventsToSync(batch.length);
 
-    Log.i(
+    _scope.log.i(
       '$tag: _syncEventsForABatch($logId) invoked for ${batch.length} events, with retry: $retry, retryCount: $retryCount',
     );
 
     try {
       // do a network call to sync events - and wait till timeout duration
-      final response = await getIt<DioNetworkServiceType>()
+      final response = await _scope.network
           .post(
             eventPublishEndpoint,
             {
@@ -149,8 +151,8 @@ class WorkerService {
       if (_shouldHaltWorker(statusCode)) {
         _hasHalted = true;
         _cancelToken.cancel("events sync halted");
-        Log.e('$tag: Irreversible error detected (status: $statusCode). Halting worker and cancelling further syncs.');
-        PulseEventsSdk.reportWarning(
+        _scope.log.e('$tag: Irreversible error detected (status: $statusCode). Halting worker and cancelling further syncs.');
+        _scope.log.warning(
           'pulse_sync_halted_401_403',
           '$tag: sync halted due to irreversible auth response',
           {
@@ -167,26 +169,26 @@ class WorkerService {
 
       // if syncing was successful, mark the events as `synced` otherwise mark as `failed`
       if (statusCode == HttpStatus.ok) {
-        Log.i('$tag: _syncEventsForABatch($logId) succeeded with response: $response');
+        _scope.log.i('$tag: _syncEventsForABatch($logId) succeeded with response: $response');
         return EventSyncResult.success(batch.toList());
       }
 
-      Log.i('$tag: _syncEventsForABatch($logId) failed with response: $response');
+      _scope.log.i('$tag: _syncEventsForABatch($logId) failed with response: $response');
     } on TimeoutException catch (e) {
-      Log.e('$tag: _syncEventsForABatch($logId) failed due to timeout error: $e');
+      _scope.log.e('$tag: _syncEventsForABatch($logId) failed due to timeout error: $e');
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) {
-        Log.e('$tag: Sync cancelled due to halt');
+        _scope.log.e('$tag: Sync cancelled due to halt');
         return EventSyncResult.halted(batch.toList());
       }
     } catch (e) {
-      Log.e('$tag: _syncEventsForABatch($logId) failed due to error: $e');
+      _scope.log.e('$tag: _syncEventsForABatch($logId) failed due to error: $e');
     }
 
     // if retry is false, or we have reached max retry count, return back syncFailed state
     if (_hasHalted || retry == false || retryCount == config.syncMaxRetry) {
       if (!_hasHalted && retry && retryCount == config.syncMaxRetry) {
-        PulseEventsSdk.reportWarning(
+        _scope.log.warning(
           'pulse_batch_failed_after_retry',
           '$tag: batch sync failed after max retry count',
           {
@@ -200,7 +202,7 @@ class WorkerService {
       return EventSyncResult.failed(batch.toList());
     }
 
-    Log.i('$tag: _syncEventsForABatch($logId) has failed events, a retry would happen');
+    _scope.log.i('$tag: _syncEventsForABatch($logId) has failed events, a retry would happen');
 
     // delay the next retry
     await Future.delayed(config.syncRetryDelayDuration);

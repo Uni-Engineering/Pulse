@@ -14,25 +14,47 @@
 
 import 'dart:developer' as dev;
 
-import 'package:pulse_plus_events_sdk/pulse_plus_events_sdk.dart';
-
 class Log {
-  static bool _ignoreLogging = true;
-  static PulseEventsWarningCallback? onWarning;
+  final String sourceName;
+  final bool _ignoreLogging;
+  final void Function(String code, String message, Map<String, dynamic>? details)? _onWarning;
+  final void Function(String message, dynamic error, StackTrace? stackTrace)? _onCriticalError;
+
+  Log({
+    required this.sourceName,
+    required bool debugLogging,
+    void Function(String code, String message, Map<String, dynamic>? details)? onWarning,
+    void Function(String message, dynamic error, StackTrace? stackTrace)? onCriticalError,
+  })  : _ignoreLogging = !debugLogging,
+        _onWarning = onWarning,
+        _onCriticalError = onCriticalError;
 
   static int _index = 1;
   static get _sequenceNumber {
     return _index++;
   }
 
-  /// No logs are printing if app is not in debug mode
-  static set debugMode(bool value) => _ignoreLogging = !value;
-
   static String _formatMessage(String message, DateTime time, int sequenceNo) {
     return '[$sequenceNo] $message';
   }
 
-  static void e(String message, [Error? error, StackTrace? stackTrace]) {
+  void e(String message, [Error? error, StackTrace? stackTrace]) {
+    if (!_ignoreLogging) {
+      final time = DateTime.now();
+      final sn = _sequenceNumber;
+
+      dev.log(
+        _formatMessage(message, time, sn),
+        sequenceNumber: sn,
+        error: error,
+        stackTrace: stackTrace ?? StackTrace.current,
+        name: sourceName,
+        time: time,
+      );
+    }
+  }
+
+  void i(String message) {
     if (_ignoreLogging) return;
 
     final time = DateTime.now();
@@ -41,28 +63,19 @@ class Log {
     dev.log(
       _formatMessage(message, time, sn),
       sequenceNumber: sn,
-      error: error,
-      stackTrace: stackTrace ?? StackTrace.current,
-      name: getIt<PulseEventsSdkConfig>().logSourceName,
+      name: sourceName,
       time: time,
     );
   }
 
-  static void i(String message) {
-    if (_ignoreLogging) return;
-
-    final time = DateTime.now();
-    final sn = _sequenceNumber;
-
-    dev.log(
-      _formatMessage(message, time, sn),
-      sequenceNumber: sn,
-      name: getIt<PulseEventsSdkConfig>().logSourceName,
-      time: time,
-    );
+  void criticalError(String message, dynamic error, [StackTrace? stackTrace]) {
+    e(message, error is Error ? error : null, stackTrace);
+    try {
+      _onCriticalError?.call(message, error, stackTrace ?? StackTrace.current);
+    } catch (_) {}
   }
 
-  static void warning(
+  void warning(
     String code,
     String message, [
     Map<String, dynamic>? details,
@@ -73,13 +86,13 @@ class Log {
       dev.log(
         _formatMessage('warning[$code]: $message ${details ?? const <String, dynamic>{}}', time, sn),
         sequenceNumber: sn,
-        name: 'PulseSDK',
+        name: sourceName,
         time: time,
       );
     }
 
     try {
-      onWarning?.call(code, message, details);
+      _onWarning?.call(code, message, details);
     } catch (_) {
       // Warning callbacks must never affect event capture.
     }

@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pulse_plus_events_sdk/pulse_plus_events_sdk.dart';
+import 'package:pulse_plus_events_sdk/src/core/sdk_scope.dart';
+import 'package:pulse_plus_events_sdk/src/services/log/log.dart';
 import 'package:pulse_plus_events_sdk/src/db_models/data_model.dart';
 import 'package:pulse_plus_events_sdk/src/db_models/event_data_model.dart';
 import 'package:pulse_plus_events_sdk/src/services/frequency_sync_event_service/models/event_sync_result.dart';
@@ -9,14 +11,9 @@ import 'package:pulse_plus_events_sdk/src/services/frequency_sync_event_service/
 import 'package:pulse_plus_events_sdk/src/services/frequency_sync_event_service/workers/worker.dart';
 import 'package:pulse_plus_events_sdk/src/services/interfaces/database_service.dart';
 import 'package:pulse_plus_events_sdk/src/services/interfaces/network_service.dart';
-import 'package:pulse_plus_events_sdk/src/services/network/dio_network_service.dart';
 import 'package:pulse_plus_events_sdk/src/services/utils/utils.dart';
 
 void main() {
-  tearDown(() async {
-    await getIt.reset();
-  });
-
   test('halted sync result is not treated as success', () {
     final result = EventSyncResult.halted();
 
@@ -28,11 +25,12 @@ void main() {
   test('DLQWorker removes events after a fully successful sync', () async {
     final databaseService = _FakeDatabaseService();
     final networkService = _FakeNetworkService();
-
-    getIt.registerSingleton<PulseEventsSdkConfig>(
-      PulseEventsSdkConfig(largestBatchSize: 50),
+    final scope = SdkScope(
+      config: PulseEventsSdkConfig(largestBatchSize: 50),
+      database: databaseService,
+      log: Log(sourceName: 'PulseSDK', debugLogging: false),
+      network: networkService,
     );
-    getIt.registerSingleton<DioNetworkServiceType>(networkService);
 
     final entityId = Utils.getEntityIdFor(priority: -1);
     final event = EventDataModel(
@@ -49,10 +47,7 @@ void main() {
       data: event,
     );
 
-    final dlqWorker = DLQWorker(
-      databaseService: databaseService,
-      networkService: networkService,
-    );
+    final dlqWorker = DLQWorker(scope);
 
     final result = await dlqWorker.processEventsFor(
       eventPublishEndpoint: '/v2/events',
@@ -72,11 +67,12 @@ void main() {
   test('DLQWorker removes legacy synced events without posting them', () async {
     final databaseService = _FakeDatabaseService();
     final networkService = _FakeNetworkService();
-
-    getIt.registerSingleton<PulseEventsSdkConfig>(
-      PulseEventsSdkConfig(largestBatchSize: 50),
+    final scope = SdkScope(
+      config: PulseEventsSdkConfig(largestBatchSize: 50),
+      database: databaseService,
+      log: Log(sourceName: 'PulseSDK', debugLogging: false),
+      network: networkService,
     );
-    getIt.registerSingleton<DioNetworkServiceType>(networkService);
 
     final entityId = Utils.getEntityIdFor(priority: -1);
     final syncedEvent = EventDataModel(
@@ -93,10 +89,7 @@ void main() {
       data: syncedEvent,
     );
 
-    final dlqWorker = DLQWorker(
-      databaseService: databaseService,
-      networkService: networkService,
-    );
+    final dlqWorker = DLQWorker(scope);
 
     final result = await dlqWorker.processEventsFor(
       eventPublishEndpoint: '/v2/events',
@@ -115,11 +108,12 @@ void main() {
     final databaseService = _FakeDatabaseService();
     final networkService = _FakeNetworkService();
 
-    getIt.registerSingleton<PulseEventsSdkConfig>(
-      PulseEventsSdkConfig(largestBatchSize: 50),
+    final scope = SdkScope(
+      config: PulseEventsSdkConfig(largestBatchSize: 50),
+      database: databaseService,
+      log: Log(sourceName: 'PulseSDK', debugLogging: false),
+      network: networkService,
     );
-    getIt.registerSingleton<IDatabaseService>(databaseService);
-    getIt.registerSingleton<DioNetworkServiceType>(networkService);
 
     const processingPolicy = EventProcessingPolicy(
       priority: -1,
@@ -144,6 +138,7 @@ void main() {
     );
 
     final worker = Worker(
+      scope,
       processingPolicy: processingPolicy,
       eventPublishEndpoint: '/v2/events',
     );

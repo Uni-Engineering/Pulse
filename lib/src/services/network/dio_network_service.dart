@@ -29,12 +29,16 @@ class DioNetworkService implements DioNetworkServiceType {
   final String appType;
   final String baseUrl;
   final EventContext eventContext;
+  final PulseEventsSdkConfig config;
+  final Log log;
   final dio.Dio _dio;
 
   DioNetworkService({
     required this.appType,
     required this.baseUrl,
     required this.eventContext,
+    required this.config,
+    required this.log,
   }) : _dio = dio.Dio()
           ..options = dio.BaseOptions(
             validateStatus: (statusCode) {
@@ -46,6 +50,7 @@ class DioNetworkService implements DioNetworkServiceType {
             _Interceptor(
               eventContext: eventContext,
               appType: appType,
+              config: config,
             ),
           );
 
@@ -54,7 +59,7 @@ class DioNetworkService implements DioNetworkServiceType {
 
   @override
   Future<dio.Response?> get(String endpoint) async {
-    Log.i('$tag: get(...) request with endpoint: $endpoint');
+    log.i('$tag: get(...) request with endpoint: $endpoint');
 
     try {
       if (endpoint.isEmpty) {
@@ -63,13 +68,13 @@ class DioNetworkService implements DioNetworkServiceType {
 
       final response = await _dio.get('$baseUrl$endpoint');
 
-      Log.i('$tag: get(...) at endpoint: $endpoint returned response: $response');
+      log.i('$tag: get(...) at endpoint: $endpoint returned response: $response');
 
       return response;
     } on dio.DioException catch (error) {
       return _handleDioException('GET', endpoint, error);
     } catch (e) {
-      Log.e('$tag: Unexpected error during GET $endpoint: $e');
+      log.e('$tag: Unexpected error during GET $endpoint: $e');
       throw NetworkException('Network error', originalError: e);
     }
   }
@@ -80,7 +85,7 @@ class DioNetworkService implements DioNetworkServiceType {
     Map<String, dynamic> body, {
     dio.CancelToken? cancelToken,
   }) async {
-    Log.i('$tag: POST request to endpoint: $endpoint');
+    log.i('$tag: POST request to endpoint: $endpoint');
 
     try {
       // Validate authentication
@@ -102,19 +107,19 @@ class DioNetworkService implements DioNetworkServiceType {
         cancelToken: cancelToken,
       );
 
-      Log.i('$tag: POST $endpoint completed - Status: ${response.statusCode}');
+      log.i('$tag: POST $endpoint completed - Status: ${response.statusCode}');
       return response;
     } on dio.DioException catch (error) {
       return _handleDioException('POST', endpoint, error);
     } catch (e) {
-      Log.e('$tag: Unexpected error during POST $endpoint: $e');
+      log.e('$tag: Unexpected error during POST $endpoint: $e');
       throw NetworkException('Network error', originalError: e);
     }
   }
 
   /// Handles Dio exceptions with basic error mapping
   dio.Response? _handleDioException(String method, String endpoint, dio.DioException error) {
-    Log.e('$tag: $method $endpoint failed: ${error.message}');
+    log.e('$tag: $method $endpoint failed: ${error.message}');
 
     // Return the response for further processing if available
     if (error.response != null) {
@@ -140,9 +145,9 @@ class DioNetworkService implements DioNetworkServiceType {
   void dispose() {
     try {
       _dio.close();
-      Log.i('$tag: Network service disposed');
+      log.i('$tag: Network service disposed');
     } catch (e) {
-      Log.e('$tag: Error disposing network service: $e');
+      log.e('$tag: Error disposing network service: $e');
     }
   }
 }
@@ -150,16 +155,18 @@ class DioNetworkService implements DioNetworkServiceType {
 class _Interceptor extends dio.Interceptor {
   final EventContext eventContext;
   final String appType;
+  final PulseEventsSdkConfig config;
 
   _Interceptor({
     required this.eventContext,
     required this.appType,
+    required this.config,
   });
 
   @override
   void onRequest(dio.RequestOptions options, dio.RequestInterceptorHandler handler) {
     final userAgent = '$appType PulseEventsSdk/${Constants.sdkVersion}($_osType; deviceId=${eventContext.deviceId})';
-    final sdkConfig = getIt<PulseEventsSdkConfig>();
+    final sdkConfig = config;
 
     options.headers.addAll({
       'Content-Type': 'application/json',
