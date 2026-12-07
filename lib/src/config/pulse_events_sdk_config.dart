@@ -36,6 +36,10 @@ class PulseEventsSdkConfig {
   final String backgroundTaskName;
   final String databaseDirectory;
 
+  final bool debugLogging;
+  final void Function(String message, dynamic error, StackTrace? stackTrace)? onCriticalError;
+  final void Function(String code, String message, Map<String, dynamic>? details)? onWarning;
+
   PulseEventsSdkConfig({
     this.fallbackEventPublishEndpoint,
     this.defaultEventPriority = 1,
@@ -54,5 +58,8 @@ class PulseEventsSdkConfig {
     this.backgroundTaskIdentifier = 'pulse-plus-events-sdk-bg-task',
     this.backgroundTaskName = 'Pulse Plus Events Sync Task',
     this.databaseDirectory = 'pulse-plus-events-sdk',
+    this.debugLogging = false,
+    this.onCriticalError,
+    this.onWarning,
   });
 }

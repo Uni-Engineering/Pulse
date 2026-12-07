@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import '../config/pulse_events_sdk_config.dart';
 import 'event_context.dart';
 
 abstract class IEventsService {
@@ -21,6 +22,7 @@ abstract class IEventsService {
     required String configUrl,
     required String appId,
     required EventContext eventContext,
+    required PulseEventsSdkConfig config,
     bool debugMode = false,
   });
 

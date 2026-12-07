@@ -18,24 +18,26 @@ import 'package:pulse_plus_events_sdk/src/constants/constants.dart';
 import 'package:pulse_plus_events_sdk/src/services/interfaces/database_service.dart';
 import 'package:pulse_plus_events_sdk/src/services/network/dio_network_service.dart';
 
+import '../../../core/sdk_scope.dart';
 import '../../../db_models/event_data_model.dart';
-import '../../log/log.dart';
 import '../../synchronization/lock.dart';
 import '../../utils/utils.dart';
 import '../models/events_priority_config.dart';
 import 'worker_service.dart';
 
 class Worker {
+  final SdkScope _scope;
   final String tag;
   final EventProcessingPolicy processingPolicy;
   final String eventPublishEndpoint;
 
-  late final _prepareSyncLock = Lock(debugLabel: '$tag prepare sync lock');
+  late final _prepareSyncLock = Lock(debugLabel: '$tag prepare sync lock', log: _scope.log);
   late final _syncToServerLock = <EventStatus, Lock>{
-    EventStatus.readyToSync: Lock(debugLabel: '$tag ready to sync lock'),
-    EventStatus.failed: Lock(debugLabel: '$tag failed lock'),
+    EventStatus.readyToSync: Lock(debugLabel: '$tag ready to sync lock', log: _scope.log),
+    EventStatus.failed: Lock(debugLabel: '$tag failed lock', log: _scope.log),
   };
   late final WorkerService workerService = WorkerService(
+    _scope,
     tag,
     onIrreversibleError: (statusCode) async {
       await pauseSync();
@@ -54,7 +56,8 @@ class Worker {
     }
   }
 
-  Worker({
+  Worker(
+    this._scope, {
     required this.processingPolicy,
     this.onIrreversibleError,
     required this.eventPublishEndpoint,
@@ -67,8 +70,8 @@ class Worker {
   Timer? _workerRetryTimer;
   bool _isWorkerPaused = false;
 
-  final databaseService = getIt<IDatabaseService>();
-  final networkService = getIt<DioNetworkServiceType>();
+  IDatabaseService get databaseService => _scope.database;
+  DioNetworkServiceType get networkService => _scope.network;
 
   /// Initializes the worker by creating a unique database entity for it's events
   /// and sets up timers for batch processing
@@ -80,9 +83,9 @@ class Worker {
       _ready.complete();
     }
 
-    Log.i('$tag: entity id: $_workerEntityId is successfully initialized');
+    _scope.log.i('$tag: entity id: $_workerEntityId is successfully initialized');
 
-    Log.i('$tag: attempting startup sync for readyToSync and failed events');
+    _scope.log.i('$tag: attempting startup sync for readyToSync and failed events');
     unawaited(_syncToServer(whichEvents: EventStatus.readyToSync));
     unawaited(_syncToServer(whichEvents: EventStatus.failed));
     _registerWorkerRetryTimer();
@@ -99,8 +102,8 @@ class Worker {
 
     // without an auth token the publish call can never succeed - leave the
     // events untouched so they are retried once the user logs in
-    if (!getIt.isRegistered<DioNetworkServiceType>() || !getIt<DioNetworkServiceType>().hasAuthToken) {
-      Log.i('$tag: skipping sync for $whichEvents - no auth token available');
+    if (!_scope.network.hasAuthToken) {
+      _scope.log.i('$tag: skipping sync for $whichEvents - no auth token available');
       return;
     }
 
@@ -111,7 +114,7 @@ class Worker {
     await _syncToServerLock[whichEvents]!.acquire();
 
     try {
-      Log.i('$tag: _syncToServer(for: $whichEvents) invoked - attempting to sync events');
+      _scope.log.i('$tag: _syncToServer(for: $whichEvents) invoked - attempting to sync events');
 
       // Ensure readiness before attempting to read/write from DB
       await _awaitReady();
@@ -119,11 +122,11 @@ class Worker {
       final eventsToSync = queryEventsFromDB(_workerEntityId, filter: (o) => o.status == whichEvents);
 
       if (eventsToSync.isEmpty) {
-        Log.i('$tag: no events to sync for event status: $whichEvents');
+        _scope.log.i('$tag: no events to sync for event status: $whichEvents');
         return;
       }
 
-      Log.i(
+      _scope.log.i(
         '$tag: _syncToServer() total ${eventsToSync.length} events found which needs to be synced from $whichEvents state',
       );
 
@@ -132,7 +135,7 @@ class Worker {
         eventsToSync: eventsToSync,
       );
 
-      Log.i('$tag: _syncToServer() events from $whichEvents state, sync status: $syncResult');
+      _scope.log.i('$tag: _syncToServer() events from $whichEvents state, sync status: $syncResult');
 
       // update synchronization status in the db
 
@@ -157,9 +160,9 @@ class Worker {
       await databaseService.putAll<EventDataModel>(entityId: _workerEntityId, entries: eventsToUpdate);
       return databaseService.flush<EventDataModel>(entityId: _workerEntityId);
     } on NothingToSync catch (e) {
-      Log.i('$tag: no events to sync for event status: ${e.eventStatus}');
+      _scope.log.i('$tag: no events to sync for event status: ${e.eventStatus}');
     } catch (e) {
-      Log.e('$tag: syncing to server caused unknown error: $e');
+      _scope.log.e('$tag: syncing to server caused unknown error: $e');
     } finally {
       // always release the lock
       _syncToServerLock[whichEvents]!.release();
@@ -168,7 +171,7 @@ class Worker {
 
   void _registerWorkerRetryTimer() {
     _workerRetryTimer?.cancel();
-    final retryPeriod = getIt<PulseEventsSdkConfig>().workerRetryPeriod;
+    final retryPeriod = _scope.config.workerRetryPeriod;
     _workerRetryTimer = Timer.periodic(retryPeriod, (_) {
       unawaited(_syncToServer(whichEvents: EventStatus.readyToSync));
       unawaited(_syncToServer(whichEvents: EventStatus.failed));
@@ -180,7 +183,7 @@ class Worker {
   Future<void> flushNow() async {
     if (_isWorkerPaused) return;
 
-    Log.i('$tag: flushNow() invoked');
+    _scope.log.i('$tag: flushNow() invoked');
 
     await _prepareAndTrySync();
     await _syncToServer(whichEvents: EventStatus.failed);
@@ -197,7 +200,7 @@ class Worker {
       await _awaitReady();
       final eventId = Utils.generateEventId();
 
-      Log.i('$tag: trackEvent(eventName: $eventName) invoked, recording event with eventId: $eventId');
+      _scope.log.i('$tag: trackEvent(eventName: $eventName) invoked, recording event with eventId: $eventId');
 
       // store the event to db first
       await databaseService.put<EventDataModel>(
@@ -218,8 +221,8 @@ class Worker {
       // notify an event addition
       unawaited(_onNewEventAdd());
     } catch (e, stackTrace) {
-      Log.e('$tag: failed to record event "$eventName": $e');
-      PulseEventsSdk.reportWarning(
+      _scope.log.e('$tag: failed to record event "$eventName": $e');
+      _scope.log.warning(
         'pulse_db_write_failed',
         '$tag: failed to persist event locally',
         {
@@ -250,7 +253,7 @@ class Worker {
 
     // check if we have met batch-size
     if (hasMetBatchSize) {
-      Log.i('$tag: sync batch size met');
+      _scope.log.i('$tag: sync batch size met');
 
       // cancel any on-going timer
       _syncTimer?.cancel();
@@ -261,7 +264,7 @@ class Worker {
 
     // start a timer, if not already active - as a fallback to sync events
     if (_syncTimer == null || _syncTimer!.isActive == false) {
-      Log.i('$tag: starting a timer for event sync as a backup');
+      _scope.log.i('$tag: starting a timer for event sync as a backup');
       _syncTimer = Timer(
         _syncDuration,
         _prepareAndTrySync, // time has run up, invoke sync command
@@ -277,7 +280,7 @@ class Worker {
       throw AllSyncInvokedOnActiveWorker();
     }
 
-    Log.i('$tag: syncAllEvents() invoked');
+    _scope.log.i('$tag: syncAllEvents() invoked');
 
     await _deleteAlreadySyncedEvents();
 
@@ -285,10 +288,10 @@ class Worker {
     final eventsToSync = queryEventsFromDB(_workerEntityId, filter: (e) => e.status != EventStatus.synced);
 
     if (eventsToSync.isEmpty) {
-      return Log.i('$tag: syncAllEvents() found no events to sync');
+      return _scope.log.i('$tag: syncAllEvents() found no events to sync');
     }
 
-    Log.i('$tag: syncAllEvents() found ${eventsToSync.length} events to sync');
+    _scope.log.i('$tag: syncAllEvents() found ${eventsToSync.length} events to sync');
 
     // start syncing with retry
     final syncStatus = await workerService.syncToServer(
@@ -297,7 +300,7 @@ class Worker {
       retry: true,
     );
 
-    Log.i('$tag: syncAllEvents() finished with sync status: $syncStatus');
+    _scope.log.i('$tag: syncAllEvents() finished with sync status: $syncStatus');
 
     // remove successfully synced events
     await databaseService.deleteAll<EventDataModel>(
@@ -321,7 +324,7 @@ class Worker {
     await _prepareSyncLock.acquire();
 
     try {
-      Log.i('$tag: _prepareAndTrySync() invoked - preparing events to sync');
+      _scope.log.i('$tag: _prepareAndTrySync() invoked - preparing events to sync');
 
       // Ensure readiness before attempting to read/write from DB
       await _awaitReady();
@@ -329,10 +332,10 @@ class Worker {
       final pendingSyncEvents = queryEventsFromDB(_workerEntityId, filter: (e) => e.status == EventStatus.pending);
 
       if (pendingSyncEvents.isEmpty) {
-        Log.i('$tag: _prepareAndTrySync() found no events for preparation from event status: ${EventStatus.pending}');
+        _scope.log.i('$tag: _prepareAndTrySync() found no events for preparation from event status: ${EventStatus.pending}');
       }
 
-      Log.i('$tag: _prepareAndTrySync() total ${pendingSyncEvents.length} found which will be marked as readyToSync');
+      _scope.log.i('$tag: _prepareAndTrySync() total ${pendingSyncEvents.length} found which will be marked as readyToSync');
 
       final eventsToUpdate = <String, EventDataModel>{};
 
@@ -344,7 +347,7 @@ class Worker {
 
       await databaseService.putAll<EventDataModel>(entityId: _workerEntityId, entries: eventsToUpdate);
     } catch (e) {
-      Log.e('$tag: _prepareAndTrySync() failed with error: $e');
+      _scope.log.e('$tag: _prepareAndTrySync() failed with error: $e');
     } finally {
       // always release the lock
       _prepareSyncLock.release();
@@ -359,7 +362,7 @@ class Worker {
   /// This method returns a future - if existing operation is going on,
   /// the method completes, once that operation is finished
   Future<void> pauseSync() async {
-    Log.i('$tag: worker is paused');
+    _scope.log.i('$tag: worker is paused');
 
     // cancel existing syncTimer
     _syncTimer?.cancel();
@@ -381,7 +384,7 @@ class Worker {
 
   /// Resumes sync operations for a worker
   void resumeSync() {
-    Log.i('$tag: worker is resumed');
+    _scope.log.i('$tag: worker is resumed');
 
     // mark the worker as resumed before invoking any sync triggers
     _isWorkerPaused = false;
@@ -420,12 +423,12 @@ class Worker {
     _flushDebounceTimer = Timer(
       Constants.dbFlushDuration,
       () {
-        Log.i('$tag: db flush() invoked');
+        _scope.log.i('$tag: db flush() invoked');
         unawaited(() async {
           try {
             await databaseService.flush<EventDataModel>(entityId: _workerEntityId);
           } catch (e, stackTrace) {
-            PulseEventsSdk.reportWarning(
+            _scope.log.warning(
               'pulse_db_write_failed',
               '$tag: failed to flush event DB changes',
               {

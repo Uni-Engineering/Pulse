@@ -18,6 +18,7 @@ import 'package:pulse_plus_events_sdk/src/services/db/hive_database_service.dart
 import 'package:workmanager/workmanager.dart';
 
 import '../../constants/constants.dart';
+import '../../core/sdk_scope.dart';
 import '../../db_models/event_data_model.dart';
 import '../../db_models/sdk_config_data_model.dart';
 import '../log/log.dart';
@@ -32,7 +33,11 @@ Future<bool> executePulsePlusEventsTask(
   Map<String, dynamic>? inputData,
 ) async {
   const tag = 'Background callback dispatcher';
-  Log.i('$tag: $taskName is invoked with $inputData');
+  final bgLog = Log(
+    sourceName: (inputData?[BackgroundTaskConstants.cfgLogSourceName] as String?) ?? 'PulseSDK',
+    debugLogging: (inputData?[BackgroundTaskConstants.debugMode] as bool?) ?? false,
+  );
+  bgLog.i('$tag: $taskName is invoked with $inputData');
   if (inputData == null) throw BackgroundTaskInvokedWithEmptyInputData();
 
       // read from inputData
@@ -45,16 +50,13 @@ Future<bool> executePulsePlusEventsTask(
       final debugMode = inputData[BackgroundTaskConstants.debugMode] as bool;
       final appType = inputData[BackgroundTaskConstants.appType] as String;
 
-      // ensure background isolate has required singletons in GetIt
-      // 1) SDK config (reconstruct from inputData if supplied)
-      if (!getIt.isRegistered<PulseEventsSdkConfig>()) {
-        final largestBatchSize = inputData[BackgroundTaskConstants.cfgLargestBatchSize] as int?;
+      final largestBatchSize = inputData[BackgroundTaskConstants.cfgLargestBatchSize] as int?;
         final eventSyncTimeoutMs = inputData[BackgroundTaskConstants.cfgEventSyncNetworkTimeoutMs] as int?;
         final retryDelayMs = inputData[BackgroundTaskConstants.cfgSyncRetryDelayDurationMs] as int?;
         final workerRetryMs = inputData[BackgroundTaskConstants.cfgWorkerRetryPeriodMs] as int?;
-        final bgTaskIdentifier = inputData[BackgroundTaskConstants.cfgBackgroundTaskIdentifier] as String?;
-        final bgTaskName = inputData[BackgroundTaskConstants.cfgBackgroundTaskName] as String?;
-        final dbDirectory = inputData[BackgroundTaskConstants.cfgDatabaseDirectory] as String?;
+        final bgTaskIdentifier = inputData[BackgroundTaskConstants.cfgBackgroundTaskIdentifier] as String;
+        final bgTaskName = inputData[BackgroundTaskConstants.cfgBackgroundTaskName] as String;
+        final dbDirectory = inputData[BackgroundTaskConstants.cfgDatabaseDirectory] as String;
 
         final cfg = PulseEventsSdkConfig(
           largestBatchSize: largestBatchSize ?? 100,
@@ -67,15 +69,11 @@ Future<bool> executePulsePlusEventsTask(
           workerRetryPeriod: Duration(
             milliseconds: workerRetryMs ?? const Duration(seconds: 10).inMilliseconds,
           ),
-          backgroundTaskIdentifier: bgTaskIdentifier ?? 'pulse-plus-events-sdk-bg-task',
-          backgroundTaskName: bgTaskName ?? 'Pulse Plus Events Sync Task',
-          databaseDirectory: dbDirectory ?? 'pulse-plus-events-sdk',
+          backgroundTaskIdentifier: bgTaskIdentifier,
+          backgroundTaskName: bgTaskName,
+          databaseDirectory: dbDirectory,
         );
 
-        getIt.registerSingleton<PulseEventsSdkConfig>(cfg);
-      }
-
-      // 2) Network service with the provided event context
       final bgEventContext = EventContext(
         appAuthToken: appAuthToken,
         deviceId: deviceId,
@@ -86,26 +84,27 @@ Future<bool> executePulsePlusEventsTask(
         appType: appType,
         baseUrl: baseUrl,
         eventContext: bgEventContext,
+        config: cfg,
+        log: bgLog,
       );
 
-      // Re-register each run to keep headers fresh
-      if (getIt.isRegistered<DioNetworkServiceType>()) {
-        getIt.unregister<DioNetworkServiceType>();
-      }
-      getIt.registerSingleton<DioNetworkServiceType>(dioService);
-
-      // prepare database service
       final databaseService = HiveDatabaseService(
         databaseId: databaseId,
-        baseDirectory: getIt<PulseEventsSdkConfig>().databaseDirectory,
+        baseDirectory: cfg.databaseDirectory,
+        log: bgLog,
       );
 
       await databaseService.init();
 
-      // initialize dlq worker
+      final bgScope = SdkScope(
+        config: cfg,
+        database: databaseService,
+        log: bgLog,
+        network: dioService,
+      );
+
       final dlqWorker = DLQWorker(
-        databaseService: databaseService,
-        networkService: dioService,
+        bgScope,
       );
 
       // init core db entity & read the sdk config data model
@@ -142,7 +141,7 @@ Future<bool> executePulsePlusEventsTask(
         );
       }
 
-      Log.i('$tag: Invoking event processing for priorities: $prioritiesSet');
+      bgLog.i('$tag: Invoking event processing for priorities: $prioritiesSet');
 
       return dlqWorker.processEventsFor(
         eventPriorities: prioritiesSet,
@@ -153,13 +152,15 @@ Future<bool> executePulsePlusEventsTask(
 class BackgroundWorker {
   static const tag = 'BackgroundWorker';
 
+  final SdkScope _scope;
   final bool debugMode;
   final String baseUrl;
   final String appId;
   final String eventPublishEndpoint;
   final void Function(int? statusCode)? onIrreversibleError;
 
-  BackgroundWorker({
+  BackgroundWorker(
+    this._scope, {
     required this.debugMode,
     required this.baseUrl,
     required this.appId,
@@ -177,7 +178,7 @@ class BackgroundWorker {
     // if we don't have an active auth token, there is no point registering a background worker
     if (eventContext.appAuthToken == null) return;
 
-    final config = getIt<PulseEventsSdkConfig>();
+    final config = _scope.config;
 
     final inputData = <String, dynamic>{
       BackgroundTaskConstants.baseUrlKey: baseUrl,
@@ -195,6 +196,7 @@ class BackgroundWorker {
       BackgroundTaskConstants.cfgWorkerRetryPeriodMs: config.workerRetryPeriod.inMilliseconds,
       BackgroundTaskConstants.cfgBackgroundTaskIdentifier: config.backgroundTaskIdentifier,
       BackgroundTaskConstants.cfgBackgroundTaskName: config.backgroundTaskName,
+      BackgroundTaskConstants.cfgLogSourceName: config.logSourceName,
       BackgroundTaskConstants.cfgDatabaseDirectory: config.databaseDirectory,
     };
 
@@ -214,7 +216,7 @@ class BackgroundWorker {
         inputData: inputData,
       );
     } catch (e) {
-      Log.e('$tag: ${config.backgroundTaskIdentifier} failed to register one off task with error: $e');
+      _scope.log.e('$tag: ${config.backgroundTaskIdentifier} failed to register one off task with error: $e');
     }
   }
 }

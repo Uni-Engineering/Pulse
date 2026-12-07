@@ -33,9 +33,7 @@ class EventKeyConstants {
 class BackgroundTaskConstants {
   BackgroundTaskConstants._();
 
-  static const taskIdentifier = 'pulse-plus-events-sdk-bg-task';
   static const taskName = 'Pulse Plus Events Sync Task';
-  static const taskTag = 'Pulse Plus Events Sync Task';
 
   static const initialDelay = !kReleaseMode ? Duration(minutes: 10) : Duration(minutes: 30);
   static const backOffPolicyDelay = !kReleaseMode ? Duration(minutes: 1) : Duration(minutes: 10);
@@ -57,6 +55,7 @@ class BackgroundTaskConstants {
   static const cfgBackgroundTaskIdentifier = 'cfgBackgroundTaskIdentifier';
   static const cfgBackgroundTaskName = 'cfgBackgroundTaskName';
   static const cfgDatabaseDirectory = 'cfgDatabaseDirectory';
+  static const cfgLogSourceName = 'cfgLogSourceName';
 
   static const debugBackgroundTaskEventName = 'BackgroundTaskTriggered';
 
