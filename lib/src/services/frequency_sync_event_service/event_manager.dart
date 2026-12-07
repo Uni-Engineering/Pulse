@@ -24,7 +24,7 @@ class EventManager with WidgetsBindingObserver {
       ),
     );
     if (!getIt.isRegistered<IDatabaseService>()) {
-      getIt.registerSingleton<IDatabaseService>(HiveDatabaseService(databaseId: appId));
+      getIt.registerSingleton<IDatabaseService>(HiveDatabaseService(databaseId: appId, baseDirectory: getIt<PulseEventsSdkConfig>().databaseDirectory));
     }
   }
 
