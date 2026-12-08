@@ -28,12 +28,13 @@ import '../interfaces/database_service.dart';
 class HiveDatabaseService implements IDatabaseService {
   static const tag = 'HiveDatabaseService';
 
-  static const baseDirectory = 'events-sdk';
+  final String baseDirectory;
 
   final HiveImpl hive;
   final String databaseId;
 
   HiveDatabaseService({
+    required this.baseDirectory,
     required this.databaseId,
   }) : hive = HiveImpl();
 
@@ -66,7 +67,8 @@ class HiveDatabaseService implements IDatabaseService {
         await testFile.writeAsString('test');
         await testFile.delete();
       } catch (e) {
-        throw DatabaseException('Database directory is not writable: $dbPath', originalError: e);
+        Log.e('$tag: Database directory is not writable: $dbPath ($e)');
+        throw DatabaseException('Database directory is not writable: $dbPath ($e)', originalError: e);
       }
 
       hive.init(dbPath);

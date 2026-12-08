@@ -20,3 +20,5 @@ export 'src/interfaces/warning_callback.dart';
 export 'src/config/pulse_events_sdk_config.dart';
 export 'src/exceptions/pulse_events_exceptions.dart';
 export 'src/exceptions/internal_exceptions.dart';
+export 'src/services/frequency_sync_event_service/background_worker.dart'
+    show executePulsePlusEventsTask, pulsePlusEventsTaskName;
