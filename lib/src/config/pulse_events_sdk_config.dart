@@ -32,6 +32,10 @@ class PulseEventsSdkConfig {
   final bool shouldUseLocalConfigAsFallback;
   final void Function(RequestOptions options, RequestInterceptorHandler handler)? onNetworkIntercept;
 
+  final String backgroundTaskIdentifier;
+  final String backgroundTaskName;
+  final String databaseDirectory;
+
   PulseEventsSdkConfig({
     this.fallbackEventPublishEndpoint,
     this.defaultEventPriority = 1,
@@ -47,5 +51,8 @@ class PulseEventsSdkConfig {
     this.maxDbSizeInMb = 10,
     this.shouldUseLocalConfigAsFallback = true,
     this.onNetworkIntercept,
+    this.backgroundTaskIdentifier = 'pulse-plus-events-sdk-bg-task',
+    this.backgroundTaskName = 'Pulse Plus Events Sync Task',
+    this.databaseDirectory = 'pulse-plus-events-sdk',
   });
 }

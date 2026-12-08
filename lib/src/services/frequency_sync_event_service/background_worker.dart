@@ -25,14 +25,15 @@ import '../network/dio_network_service.dart';
 import '../utils/utils.dart';
 import 'workers/single_task_worker.dart';
 
-@pragma('vm:entry-point')
-void callbackDispatcher() {
-  const tag = 'Background callback dispatcher';
+const String pulsePlusEventsTaskName = BackgroundTaskConstants.taskName;
 
-  Workmanager().executeTask(
-    (taskName, inputData) async {
-      Log.i('$tag: $taskName is invoked with $inputData');
-      if (inputData == null) throw BackgroundTaskInvokedWithEmptyInputData();
+Future<bool> executePulsePlusEventsTask(
+  String taskName,
+  Map<String, dynamic>? inputData,
+) async {
+  const tag = 'Background callback dispatcher';
+  Log.i('$tag: $taskName is invoked with $inputData');
+  if (inputData == null) throw BackgroundTaskInvokedWithEmptyInputData();
 
       // read from inputData
       final databaseId = inputData[BackgroundTaskConstants.databaseIdKey] as String;
@@ -51,6 +52,9 @@ void callbackDispatcher() {
         final eventSyncTimeoutMs = inputData[BackgroundTaskConstants.cfgEventSyncNetworkTimeoutMs] as int?;
         final retryDelayMs = inputData[BackgroundTaskConstants.cfgSyncRetryDelayDurationMs] as int?;
         final workerRetryMs = inputData[BackgroundTaskConstants.cfgWorkerRetryPeriodMs] as int?;
+        final bgTaskIdentifier = inputData[BackgroundTaskConstants.cfgBackgroundTaskIdentifier] as String?;
+        final bgTaskName = inputData[BackgroundTaskConstants.cfgBackgroundTaskName] as String?;
+        final dbDirectory = inputData[BackgroundTaskConstants.cfgDatabaseDirectory] as String?;
 
         final cfg = PulseEventsSdkConfig(
           largestBatchSize: largestBatchSize ?? 100,
@@ -63,6 +67,9 @@ void callbackDispatcher() {
           workerRetryPeriod: Duration(
             milliseconds: workerRetryMs ?? const Duration(seconds: 10).inMilliseconds,
           ),
+          backgroundTaskIdentifier: bgTaskIdentifier ?? 'pulse-plus-events-sdk-bg-task',
+          backgroundTaskName: bgTaskName ?? 'Pulse Plus Events Sync Task',
+          databaseDirectory: dbDirectory ?? 'pulse-plus-events-sdk',
         );
 
         getIt.registerSingleton<PulseEventsSdkConfig>(cfg);
@@ -90,6 +97,7 @@ void callbackDispatcher() {
       // prepare database service
       final databaseService = HiveDatabaseService(
         databaseId: databaseId,
+        baseDirectory: getIt<PulseEventsSdkConfig>().databaseDirectory,
       );
 
       await databaseService.init();
@@ -140,8 +148,6 @@ void callbackDispatcher() {
         eventPriorities: prioritiesSet,
         eventPublishEndpoint: eventPublishEndpoint,
       );
-    },
-  );
 }
 
 class BackgroundWorker {
@@ -159,18 +165,7 @@ class BackgroundWorker {
     required this.appId,
     required this.eventPublishEndpoint,
     this.onIrreversibleError,
-  }) {
-    _spawnWorker();
-  }
-
-  /// initializes a worker
-  Future<void> _spawnWorker() {
-    // register dispatcher
-    return Workmanager().initialize(
-      callbackDispatcher,
-      isInDebugMode: debugMode,
-    );
-  }
+  });
 
   /// Registers a background worker,
   /// This method can be called multiple times, existing registered tasks would be replaced if called again
@@ -198,14 +193,17 @@ class BackgroundWorker {
       BackgroundTaskConstants.cfgEventSyncNetworkTimeoutMs: config.eventSyncNetworkTimeout.inMilliseconds,
       BackgroundTaskConstants.cfgSyncRetryDelayDurationMs: config.syncRetryDelayDuration.inMilliseconds,
       BackgroundTaskConstants.cfgWorkerRetryPeriodMs: config.workerRetryPeriod.inMilliseconds,
+      BackgroundTaskConstants.cfgBackgroundTaskIdentifier: config.backgroundTaskIdentifier,
+      BackgroundTaskConstants.cfgBackgroundTaskName: config.backgroundTaskName,
+      BackgroundTaskConstants.cfgDatabaseDirectory: config.databaseDirectory,
     };
 
     try {
       // register one off task with following policies
       return Workmanager().registerOneOffTask(
-        BackgroundTaskConstants.taskIdentifier,
-        BackgroundTaskConstants.taskName,
-        tag: BackgroundTaskConstants.taskTag,
+        config.backgroundTaskIdentifier,
+        config.backgroundTaskName,
+        tag: config.backgroundTaskName,
         initialDelay: BackgroundTaskConstants.initialDelay,
         backoffPolicyDelay: BackgroundTaskConstants.backOffPolicyDelay,
         existingWorkPolicy: ExistingWorkPolicy.replace,
@@ -216,7 +214,7 @@ class BackgroundWorker {
         inputData: inputData,
       );
     } catch (e) {
-      Log.e('$tag: ${BackgroundTaskConstants.taskIdentifier} failed to register one off task with error: $e');
+      Log.e('$tag: ${config.backgroundTaskIdentifier} failed to register one off task with error: $e');
     }
   }
 }
